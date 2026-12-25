@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+# Captured from a real printer: serial numbers, network details, vendor files
+investigation/
+backups/
+# Factory Fluidd files used by the tests belong to QIDI and Fluidd
+fixtures/
+*.bak
