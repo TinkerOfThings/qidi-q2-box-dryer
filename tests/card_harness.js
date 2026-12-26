@@ -11,6 +11,8 @@ assert.ok(a >= 0 && b > a, 'qdDryerOpts block not found');
 const opts = eval('(' + src.slice(a + marker.length, b).trim().replace(/;\s*$/, '') + ')');
 
 global.QD_KEEP_API = 'http://192.168.1.10:8099';
+const authSrc = /var qdAuth = (function[\s\S]*?\n\});/.exec(src);
+global.qdAuth = authSrc ? eval('(' + authSrc[1] + ')') : undefined;
 global.window = { confirm: () => true };
 global.localStorage = { removeItem() {} };
 if (!global.AbortController) {
@@ -492,6 +494,70 @@ const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve();
   assert.strictEqual(vm.th, 45);
   vm.applyPreset('PETG');
   assert.strictEqual(vm.th, 60);
+
+  // ---- Fluidd login: sent to the printer only, renewed when it runs out
+  {
+    const stored = { 'user-token-abc': 'tok1' };
+    global.localStorage = { removeItem() {}, getItem: (k) => (k in stored ? stored[k] : null) };
+    let expiring = false, actions = [];
+    const store = {
+      state: { config: { apiUrl: 'http://192.168.1.20:7125' } },
+      getters: { 'config/getTokenKeys': { 'user-token': 'user-token-abc' } },
+      dispatch: (n) => {
+        actions.push(n);
+        if (n === 'auth/checkToken') return Promise.resolve(expiring);
+        stored['user-token-abc'] = 'tok2'; expiring = false;
+        return Promise.resolve('tok2');
+      }
+    };
+    global.window = { confirm: () => true, location: { href: 'http://192.168.1.20/', hostname: '192.168.1.20' } };
+    let calls = [], answer = () => ({ ok: true, status: 200, json: () => Promise.resolve({}), text: () => Promise.resolve('') });
+    global.fetch = (url, o) => { calls.push({ url: String(url), auth: ((o && o.headers) || {}).Authorization, o }); return Promise.resolve(answer(url)); };
+    vm = makeVm(); vm.$store = store;
+    vm.refresh(); await flush(); await flush();
+    vm.loadPresets(); vm.loadLimits(); vm.refreshKeep(); vm.keepPost({ enabled: false }, true);
+    await vm.sendP('BOX_STOP_DRYING BOX=1', 'ok'); await flush();
+    const printer = calls.filter((c) => c.url.includes(':7125')), nuc = calls.filter((c) => c.url.includes(':8099'));
+    assert.strictEqual(printer.length, 4);
+    printer.forEach((c) => assert.strictEqual(c.auth, 'Bearer tok1', c.url));
+    assert.ok(nuc.length >= 2);
+    nuc.forEach((c) => assert.ok(!JSON.stringify(c).includes('tok1'), 'login sent to the monitor'));
+    assert.strictEqual(printer.filter((c) => c.url.includes('gcode/script'))[0].o.method, 'POST');
+
+    // about to run out: renewed first, then used
+    expiring = true; calls = []; actions = [];
+    await vm.sendP('BOX_STOP_DRYING BOX=1', 'ok');
+    assert.deepStrictEqual(actions, ['auth/checkToken', 'auth/refreshTokens']);
+    assert.strictEqual(calls[0].auth, 'Bearer tok2');
+
+    // refused: says so, never reports success, keeps the last known box state
+    answer = () => ({ ok: false, status: 401, json: () => Promise.resolve({ error: { message: 'Unauthorized' } }), text: () => Promise.resolve('{"error":{"message":"Unauthorized"}}') });
+    const box = vm.box = { online: true, dry: 1 };
+    assert.strictEqual(await vm.sendP('BOX_STOP_DRYING BOX=1', 'ok'), false);
+    assert.match(vm.msg, /log in to Fluidd/i); assert.strictEqual(vm.bad, true);
+    vm.polling = false;
+    assert.strictEqual(await vm.refresh(), false);
+    assert.strictEqual(vm.box, box);
+    assert.strictEqual(vm.needLogin, true);
+    assert.match(vm.stateLabel, /log in to Fluidd/i);
+
+    // logged in again: status is back and the lists missed meanwhile are loaded
+    answer = (url) => ({ ok: true, status: 200, json: () => Promise.resolve(String(url).includes('objects/query') ? { result: { status: {} } } : {}), text: () => Promise.resolve('') });
+    calls = [];
+    await vm.refresh(); await flush();
+    assert.strictEqual(vm.needLogin, false);
+    assert.ok(calls.some((c) => c.url.includes('drying.conf')) && calls.some((c) => c.url.includes('filament-0.4.json')));
+
+    // renewing the login must not hang the card
+    store.dispatch = () => Promise.reject(new Error('down')); calls = [];
+    await vm.sendP('X', 'ok');
+    assert.strictEqual(calls[0].auth, 'Bearer tok2');
+
+    // nobody logged in: no header, works as before
+    delete stored['user-token-abc']; calls = [];
+    await vm.sendP('X', 'ok');
+    assert.strictEqual(calls[0].auth, undefined);
+  }
 
   console.log('card harness: all assertions passed');
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

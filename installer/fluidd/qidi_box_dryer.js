@@ -75,11 +75,28 @@ var qdDryerRender = function () {
     ])
   ]);
 };
+// Calls go(headers) with Fluidd's own login ({} if nobody is logged in), after Fluidd has
+// renewed it if it is about to run out. Only for requests to the printer.
+var qdAuth = function (store, go) {
+  var read = function () {
+    try {
+      var t = localStorage.getItem(store.getters["config/getTokenKeys"]["user-token"]);
+      return t ? { Authorization: "Bearer " + t } : {};
+    } catch (err) { return {}; }
+  };
+  if (!read().Authorization) return go({});
+  var timer;
+  var renew = Promise.resolve().then(function () { return store.dispatch("auth/checkToken"); })
+    .then(function (old) { return old ? store.dispatch("auth/refreshTokens") : null; })
+    .catch(function () {});
+  var limit = new Promise(function (done) { timer = setTimeout(done, 5000); });
+  return Promise.race([renew, limit]).then(function () { clearTimeout(timer); return go(read()); });
+};
 var qdDryerOpts = {
   name: "QdBoxDryer",
   data: function () {
     return {
-      box: null, ready: false, printing: false, th: 45, hh: 1, msg: "", bad: false, busyUntil: 0,
+      box: null, needLogin: false, ready: false, printing: false, th: 45, hh: 1, msg: "", bad: false, busyUntil: 0,
       adv: null, presetName: null, rotation: null, presetsFromFile: false,
       keepDry: false, keepArmed: false, keepTemp: 45, keepHours: 12, humOn: 40, humOff: 15, keepMsg: "", keepOffline: false,
       keepError: "", disarmFailed: false, levelsDirty: false, keepSeq: 0, keepPolling: false, dataAt: 0, polling: false, pollSeq: 0, pollPromise: null,
@@ -151,6 +168,7 @@ var qdDryerOpts = {
       return this.presets.map(function (p) { return p[0]; });
     },
     stateLabel: function () {
+      if (this.needLogin) return "log in to Fluidd first";
       if (!this.box) return "no box";
       var d = Number(this.box.dry);
       return d === 1 ? "drying" : d === 0 ? "idle" : "state " + d;
@@ -229,6 +247,13 @@ var qdDryerOpts = {
       if (ctrl) o.signal = ctrl.signal;
       return fetch(url, o).then(parse).finally(function () { if (timer) clearTimeout(timer); });
     },
+    // A request to the printer, with the Fluidd login.
+    printerFetch: function (path, opts) {
+      var e = this;
+      return qdAuth(e.$store, function (h) {
+        return fetch(e.apiBase + path, Object.assign({ cache: "no-store", headers: h }, opts));
+      });
+    },
     // Keep-dry lives in the NUC monitor add-on (always-on); sync its state.
     // Own in-flight guard and sequence: it must not depend on the printer poll.
     refreshKeep: function () {
@@ -267,7 +292,11 @@ var qdDryerOpts = {
       }
       e.polling = true;
       var seq = ++e.pollSeq;
-      var p = e.timedFetch(e.apiBase + "/printer/objects/query?box_extras=&multi_color_controller=&print_stats=&webhooks=&save_variables=&filament_switch_sensor%20filament_switch_sensor=", {}, function (r) { return r.json(); })
+      var p = qdAuth(e.$store, function (h) { return e.timedFetch(e.apiBase + "/printer/objects/query?box_extras=&multi_color_controller=&print_stats=&webhooks=&save_variables=&filament_switch_sensor%20filament_switch_sensor=", { headers: h }, function (r) {
+          if (r.status === 401) { e.needLogin = true; throw new Error("login needed"); }
+          if (e.needLogin) { e.needLogin = false; e.loadPresets(); e.loadLimits(); }
+          return r.json();
+        }); })
         .then(function (j) {
           if (seq !== e.pollSeq) return false;
           var s = (j.result && j.result.status) || {};
@@ -386,8 +415,9 @@ var qdDryerOpts = {
     sendP: function (cmd, okMsg) {
       var e = this;
       e.busyUntil = Date.now() + 3500;
-      return fetch(e.apiBase + "/printer/gcode/script?script=" + encodeURIComponent(cmd), { method: "POST" })
+      return e.printerFetch("/printer/gcode/script?script=" + encodeURIComponent(cmd), { method: "POST" })
         .then(function (r) {
+          if (r.status === 401) { e.msg = "Not sent: log in to Fluidd first"; e.bad = true; return false; }
           return r.text().then(function (t) {
             if (r.ok) { e.msg = okMsg; e.bad = false; return true; }
             var m = t;
@@ -462,7 +492,7 @@ var qdDryerOpts = {
     // The firmware's filament list has a drying temperature for every filament.
     loadLimits: function () {
       var e = this;
-      fetch(e.apiBase + "/server/files/config/.qidi_filaments/filament-0.4.json", { cache: "no-store" })
+      e.printerFetch("/server/files/config/.qidi_filaments/filament-0.4.json")
         .then(function (r) { return r.ok ? r.json() : Promise.reject("HTTP " + r.status); })
         .then(function (db) {
           var ids = {}, types = {};
@@ -497,7 +527,7 @@ var qdDryerOpts = {
     },
     loadPresets: function () {
       var e = this;
-      fetch(e.apiBase + "/server/files/config/drying.conf", { cache: "no-store" })
+      e.printerFetch("/server/files/config/drying.conf")
         .then(function (r) { return r.ok ? r.text() : Promise.reject("HTTP " + r.status); })
         .then(function (txt) {
           var out = [], seen = {};

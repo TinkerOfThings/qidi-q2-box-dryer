@@ -38,3 +38,35 @@ Fluidd tabs and open it again, or clear the site data for the printer's address.
 
 A firmware update can overwrite Fluidd. Run step 3 again, and check the card before you
 trust it.
+
+## 5. Make the Fluidd login count (optional)
+
+QIDI's Moonraker trusts every device on the home network, so adding a user in Fluidd
+protects nothing by itself. `login_lock.py` changes that: only the devices you list can
+use the printer without logging in.
+
+Before you start:
+
+- Install the card from step 3. Older versions of it do not send the login.
+- Add a user in Fluidd and check that you can log in with it.
+- Give the printer and the devices you will list fixed addresses in your router.
+- Make sure you can log in to the printer over SSH, so you can undo it.
+
+Then, while the printer is idle:
+
+    ssh -t mks@<printer> 'sudo cp /tmp/box-dryer/login_lock.py /root/'
+    ssh -t mks@<printer> 'sudo python3 /root/login_lock.py on --trust <address> --trust <address>'
+    ssh -t mks@<printer> 'sudo python3 /root/login_lock.py status'
+    ssh -t mks@<printer> 'sudo python3 /root/login_lock.py off'     # undo
+
+- **List the computer that runs QIDI Studio.** Its Device page cannot log in.
+- List the computer that runs printer-monitor, if you use it.
+- Moonraker then answers only inside the printer. The service `qidi-login-lock` runs a
+  small nginx (already on the printer) on port 7125, which passes on each visitor's real
+  address. QIDI's own web server files are not changed.
+- If that service stops, Fluidd still works at its normal address, but port 7125 does not.
+- Do not set `force_logins` in `moonraker.conf`: it also locks out the listed devices.
+- A firmware update may replace `moonraker.conf`, which ends the lock. Check with `status`
+  after an update and run `on` again. Undo with `off`, not by editing the file.
+- **Not protected:** the camera pictures, SSH and any other service on the printer. Change
+  the factory SSH passwords, or allow only SSH keys.

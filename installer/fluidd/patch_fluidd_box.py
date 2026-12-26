@@ -100,7 +100,9 @@ JS_MEMBERS = (
     "try{const d=parseFloat(pr.printer.configfile.settings.extruder.nozzle_diameter);"
     "[0.2,0.4,0.6,0.8].forEach(x=>{Math.abs(d-x)<.01&&(nz=x.toFixed(1))})}catch(e){}"
     "const base=(st.config&&st.config.apiUrl)||\"\";"
-    "fetch(base+\"/server/files/config/__QD_LINK__/filament-\"+nz+\".json\",{cache:\"no-store\"})"
+    # qdAuth (Fluidd login) comes with the dryer card; without that card there is no login.
+    "(typeof qdAuth===\"function\"?qdAuth:(s,go)=>go({}))(this.$store,h=>"
+    "fetch(base+\"/server/files/config/__QD_LINK__/filament-\"+nz+\".json\",{cache:\"no-store\",headers:h}))"
     ".then(r=>r.ok?r.json():Promise.reject(\"HTTP \"+r.status)).then(j=>{const db={};"
     "for(const k in j){const e=j[k]||{},v=e.filament_vendor||k.split(\" \")[0],"
     "n=k.indexOf(v+\" \")===0?k.slice(v.length+1):k;(db[v]=db[v]||[]).push(n)}"

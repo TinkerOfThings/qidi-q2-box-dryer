@@ -1,7 +1,8 @@
 # QIDI Q2 box dryer controls for Fluidd
 
 Adds dryer and filament controls for the QIDI Box to the "Control Box" card in the
-QIDI Q2's own Fluidd web page. No extra page and no extra service on the printer.
+QIDI Q2's own Fluidd web page. No extra page, and no extra service on the printer unless
+you turn on the optional login lock.
 
 **Unofficial.** Not made, checked or supported by QIDI. It patches files on your printer
 and can turn on a heater. Read [docs/SAFETY.md](docs/SAFETY.md) first and use it at your own risk.
@@ -14,6 +15,8 @@ and can turn on a heater. Read [docs/SAFETY.md](docs/SAFETY.md) first and use it
   temperature, humidity and presets from the printer's `drying.conf`.
 - Warns when the chosen temperature is too high for a filament in the box.
 - Blocks spool rotation while filament is in the box.
+- Works with a Fluidd login. An optional script makes that login count: only devices you
+  list can use the printer without it.
 - Optional **keep-dry**: heats when the box gets humid and stops when it is dry. This
   part runs on another computer, in
   [printer-monitor](https://github.com/TinkerOfThings/printer-monitor).
@@ -31,7 +34,7 @@ firmware update from QIDI removes it.
 
 ## Files
 
-    installer/fluidd/    the patches, the card, and the apply and restore scripts
+    installer/fluidd/    the patches, the card, the apply and restore scripts, and the login lock
     docs/                installation, safety, command and API notes
     tools/               printer backup and read-only data capture
     tests/               test suite
