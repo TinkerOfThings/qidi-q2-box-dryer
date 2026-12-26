@@ -172,6 +172,33 @@ def test_refuses_force_logins_and_unknown_layout(printer):
     assert printer.restarts == 0
 
 
+def test_a_swapped_file_cannot_change_a_system_file(printer, tmp_path, monkeypatch):
+    victim = tmp_path / "victim"
+    victim.write_text("secret")
+    victim.chmod(0o600)
+
+    def swap(*a):  # an ordinary user puts a link in place of the new file
+        for name in os.listdir(tmp_path):
+            if name.startswith(".login-lock-"):
+                os.unlink(tmp_path / name)
+                os.symlink(victim, tmp_path / name)
+        return real_fsync(*a)
+    real_fsync = os.fsync
+    monkeypatch.setattr(ll.os, "fsync", swap)
+    printer.path.chmod(0o666)
+    ll.write(str(printer.path), "x", str(printer.path))
+    assert victim.stat().st_mode & 0o777 == 0o600 and victim.read_text() == "secret"
+
+
+def test_status_warns_when_the_printer_got_another_address(printer, monkeypatch, capsys):
+    assert on(MONITOR) == 0 and ll.main(["status"]) == 0
+    assert "WARNING" not in capsys.readouterr().out
+    monkeypatch.setattr(ll, "own_addresses", lambda: ["192.168.1.77"])
+    assert ll.main(["status"]) == 0
+    assert "run on again" in capsys.readouterr().out
+    assert on(MONITOR) == 0 and PRINTER not in ll.entries(printer.path.read_text())
+
+
 def test_off_without_on(printer):
     assert ll.main(["off"]) == 1
     assert printer.path.read_text() == ORIGINAL

@@ -65,6 +65,8 @@ Then, while the printer is idle:
   small nginx (already on the printer) on port 7125, which passes on each visitor's real
   address. QIDI's own web server files are not changed.
 - If that service stops, Fluidd still works at its normal address, but port 7125 does not.
+- If the printer gets another address, run `on` again: its old address stays trusted until
+  then, whichever device has it. `status` warns about this.
 - Do not set `force_logins` in `moonraker.conf`: it also locks out the listed devices.
 - A firmware update may replace `moonraker.conf`, which ends the lock. Check with `status`
   after an update and run `on` again. Undo with `off`, not by editing the file.

@@ -135,10 +135,12 @@ def write(path, text, like):
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
             f.flush()
+            # On the open file, not its name: the folder belongs to an ordinary user, who
+            # could put a link to a system file in its place.
+            if os.geteuid() == 0:
+                os.fchown(f.fileno(), st.st_uid, st.st_gid)
+            os.fchmod(f.fileno(), st.st_mode & 0o777)
             os.fsync(f.fileno())
-        os.chmod(tmp, st.st_mode & 0o777)
-        if os.geteuid() == 0:
-            os.chown(tmp, st.st_uid, st.st_gid)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -390,6 +392,9 @@ def status():
     else:
         print("lock: on, port 7125 %s" % ("answers" if answers() else
               "does NOT answer on the network (Fluidd's normal address still works)"))
+        if [a for a in own_addresses() if a not in entries(text)]:
+            print("WARNING: the printer's address has changed. Its old address is still trusted, "
+                  "whichever device has it now: run on again")
 
 
 def main(argv=None):
